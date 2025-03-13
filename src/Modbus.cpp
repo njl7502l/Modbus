@@ -306,14 +306,14 @@ void Modbus::silentInterval(void) {
     }
 }
 
-// SysError関連実装 ================================================================================
+// SystemError関連実装 =============================================================================
 void Modbus::notifyError(Modbus::SystemError error) {
     if (_errorCallback) {
         _errorCallback(error);
     }
 }
 
-// トランザクションエラー記録(トランザクションエラー発生時)
+// 伝送エラー記録(伝送エラー発生時)
 void Modbus::recordTransmissionError() {
     _consecutiveTransmissionErrorCount++;
 
@@ -330,7 +330,7 @@ void Modbus::recordTransmissionError() {
     _elapsedLastTransmissionErrorTime = 0;
 }
 
-// トランザクションエラーカウンタリセット(成功時)
+// 伝送エラーカウンタリセット(成功時)
 void Modbus::resetTransmissionErrorCounters() {
     _consecutiveTransmissionErrorCount = 0;
 }

@@ -247,14 +247,14 @@ private:
     // SystemError関連 ========================================
     // エラー監視用変数
     ErrorCallback _errorCallback;
-    uint8_t       _consecutiveTransmissionErrorCount;
     elapsedMillis _elapsedLastYieldTime;
+    uint8_t       _consecutiveTransmissionErrorCount;
     elapsedMillis _elapsedLastTransmissionErrorTime;
 
     // エラー通知用内部メソッド
     void notifyError(SystemError error);
 
-    // トランザクションエラー記録用メソッド
+    // 伝送エラー記録用メソッド
     void recordTransmissionError();
     void resetTransmissionErrorCounters();
     // ======================================================
