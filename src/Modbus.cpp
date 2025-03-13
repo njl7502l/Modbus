@@ -34,7 +34,7 @@ void Modbus::end() {
 // 定期呼び出し。ノンブロッキングに書いたつもり。
 void Modbus::yield() {
     if (_elapsedLastYieldTime > 10) {  // 10ms以上経過していたらエラー
-        notifyError(SystemError::TOO_LONG_YIELD_INTERVAL);
+        notifyError(Modbus::SystemError::TOO_LONG_YIELD_INTERVAL);
     }
     _elapsedLastYieldTime = 0;  // タイマーリセット
 
@@ -85,7 +85,7 @@ void Modbus::enqueueRequest(const Request& request) {
 
     // キューにリクエストが溜まりすぎるのを防ぐ
     if (_requestQueue.size() > 100) {
-        notifyError(SystemError::REQUEST_QUEUE_OVERFLOW);
+        notifyError(Modbus::SystemError::REQUEST_QUEUE_OVERFLOW);
         if (_requestQueue.front()->onCanceled) _requestQueue.front()->onCanceled();
         _requestQueue.pop_front();
     }
@@ -307,7 +307,7 @@ void Modbus::silentInterval(void) {
 }
 
 // SysError関連実装 ================================================================================
-void Modbus::notifyError(SystemError error) {
+void Modbus::notifyError(Modbus::SystemError error) {
     if (_errorCallback) {
         _errorCallback(error);
     }
