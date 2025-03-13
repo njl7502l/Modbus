@@ -32,9 +32,9 @@ public:
 
     // SystemError関連 ========================================
     enum class SystemError : uint8_t {
-        TOO_MANY_TRANSACTION_ERROR = 0x01,
-        TOO_LONG_YIELD_INTERVAL    = 0x02,
-        REQUEST_QUEUE_OVERFLOW     = 0x03
+        TOO_MANY_TRANSMISSION_ERROR = 0x01,
+        TOO_LONG_YIELD_INTERVAL     = 0x02,
+        REQUEST_QUEUE_OVERFLOW      = 0x03
     };
 
     // エラー通知用コールバック型定義
@@ -51,6 +51,7 @@ public:
 
     public:
         enum TransactionError : uint8_t {
+            NONE = 0,
             // Modbus標準エラー
             ILLEGAL_FUNCTION     = 0x01,
             ILLEGAL_DATA_ADDRESS = 0x02,
@@ -61,33 +62,30 @@ public:
             NEGATIVE_ACKNOWLEDGE = 0x07,
             MEMORY_PARITY_ERROR  = 0x08,
             // 独自実装のエラー
-            INVALID_SLAVE_ID = 0xE1,
-            INVALID_FUNCTION = 0xE2,
-            RESPONSE_TIMEOUT = 0xE3,
-            INVALID_CRC      = 0xE4,
-            INVALID_DATA     = 0xE5,
+            RESPONSE_PARSE_ERROR = 0xE1,
+            RESPONSE_TIMEOUT     = 0xE2,
         };
 
-        uint8_t                                            slaveId;
-        bool                                               replaceable;  // 他のリクエストで上書きされても良いか
-        std::function<void(void)>                          onBegin;      // プロセス開始時コールバック
-        std::function<void(std::vector<TransactionError>)> onError;      // エラー時コールバック
-        std::function<void(void)>                          onSuccess;    // 成功時コールバック
-        std::function<void(void)>                          onComplete;   // 終了ステータスに関係なく呼ばれるコールバック
-        std::function<void(void)>                          onCanceled;   // リクエストがキャンセルされた場合
+        uint8_t                               slaveId;
+        bool                                  replaceable;  // 他のリクエストで上書きされても良いか
+        std::function<void(void)>             onBegin;      // プロセス開始時コールバック
+        std::function<void(TransactionError)> onError;      // エラー時コールバック
+        std::function<void(void)>             onSuccess;    // 成功時コールバック
+        std::function<void(void)>             onComplete;   // 終了ステータスに関係なく呼ばれるコールバック
+        std::function<void(void)>             onCanceled;   // リクエストがキャンセルされた場合
 
     protected:
         Request(uint8_t functionCode);
 
     public:
         // 基底クラスのメソッド
-        bool                          isBroadcast() const;
-        std::vector<uint8_t>          buildRequestQuery() const;
-        bool                          isCompleteResponse(const std::vector<uint8_t> &responseBuffer) const;
-        void                          processResponse(const std::vector<uint8_t> &responseBuffer) const;
-        void                          processTimeout() const;
-        bool                          isValid() const;
-        std::vector<TransactionError> inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
+        bool                 isBroadcast() const;
+        std::vector<uint8_t> buildRequestQuery() const;
+        bool                 isCompleteResponse(const std::vector<uint8_t> &responseBuffer) const;
+        void                 processResponse(const std::vector<uint8_t> &responseBuffer) const;
+        void                 processTimeout() const;
+        bool                 isValid() const;
+        TransactionError     inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
 
         // 派生クラスで実装が必要なメソッド
         virtual size_t getRequestLength() const                                         = 0;
@@ -120,12 +118,12 @@ public:
 
         ReadRegisterRequest();
 
-        bool                          isValid() const;
-        std::vector<TransactionError> inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
-        size_t                        getRequestLength() const;
-        size_t                        getExpectedResponseLength() const;
-        void                          appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
-        void                          storeReadValues(const std::vector<uint8_t> &responseBuffer) const;
+        bool             isValid() const;
+        TransactionError inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
+        size_t           getRequestLength() const;
+        size_t           getExpectedResponseLength() const;
+        void             appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
+        void             storeReadValues(const std::vector<uint8_t> &responseBuffer) const;
 
         // クローン実装
         Request *clone() const override {
@@ -141,10 +139,10 @@ public:
 
         WriteRegisterRequest();
 
-        std::vector<TransactionError> inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
-        size_t                        getRequestLength() const;
-        size_t                        getExpectedResponseLength() const;
-        void                          appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
+        TransactionError inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
+        size_t           getRequestLength() const;
+        size_t           getExpectedResponseLength() const;
+        void             appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
 
         // クローン実装
         Request *clone() const override {
@@ -160,11 +158,11 @@ public:
 
         DiagnosticRequest();
 
-        bool                          isValid() const;
-        std::vector<TransactionError> inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
-        size_t                        getRequestLength() const;
-        size_t                        getExpectedResponseLength() const;
-        void                          appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
+        bool             isValid() const;
+        TransactionError inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
+        size_t           getRequestLength() const;
+        size_t           getExpectedResponseLength() const;
+        void             appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
 
         // クローン実装
         Request *clone() const override {
@@ -180,11 +178,11 @@ public:
 
         WriteMultipleRegisterRequest();
 
-        bool                          isValid() const;
-        std::vector<TransactionError> inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
-        size_t                        getRequestLength() const;
-        size_t                        getExpectedResponseLength() const;
-        void                          appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
+        bool             isValid() const;
+        TransactionError inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
+        size_t           getRequestLength() const;
+        size_t           getExpectedResponseLength() const;
+        void             appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
 
         // クローン実装
         Request *clone() const override {
@@ -202,12 +200,12 @@ public:
 
         ReadWriteMultipleRegisterRequest();
 
-        bool                          isValid() const;
-        std::vector<TransactionError> inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
-        size_t                        getRequestLength() const;
-        size_t                        getExpectedResponseLength() const;
-        void                          appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
-        void                          storeReadValues(const std::vector<uint8_t> &responseBuffer) const;
+        bool             isValid() const;
+        TransactionError inspectResponse(const std::vector<uint8_t> &responseBuffer) const;
+        size_t           getRequestLength() const;
+        size_t           getExpectedResponseLength() const;
+        void             appendRequestQueryBody(std::vector<uint8_t> &requestQuery) const;
+        void             storeReadValues(const std::vector<uint8_t> &responseBuffer) const;
 
         // クローン実装
         Request *clone() const override {
@@ -249,16 +247,16 @@ private:
     // SystemError関連 ========================================
     // エラー監視用変数
     ErrorCallback _errorCallback;
-    uint8_t       _consecutiveTransactionErrorCount;
+    uint8_t       _consecutiveTransmissionErrorCount;
     elapsedMillis _elapsedLastYieldTime;
-    elapsedMillis _elapsedLastTransactionErrorTime;
+    elapsedMillis _elapsedLastTransmissionErrorTime;
 
     // エラー通知用内部メソッド
     void notifyError(SystemError error);
 
     // トランザクションエラー記録用メソッド
-    void recordTransactionError();
-    void resetTransactionErrorCounters();
+    void recordTransmissionError();
+    void resetTransmissionErrorCounters();
     // ======================================================
     void addSerialBuffer();
 

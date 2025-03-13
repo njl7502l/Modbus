@@ -17,9 +17,9 @@ void Modbus::begin(unsigned long baud, byte config) {
 
     _inProgressRequest.reset();
     _plainResponseBuffer.clear();
-    _consecutiveTransactionErrorCount = 0;
-    _elapsedLastTransactionErrorTime  = 0;
-    _elapsedLastYieldTime             = 0;
+    _consecutiveTransmissionErrorCount = 0;
+    _elapsedLastTransmissionErrorTime  = 0;
+    _elapsedLastYieldTime              = 0;
 
     _serial.clear();
 
@@ -211,14 +211,18 @@ void Modbus::sendQueuedRequest() {
     auto originalOnError   = _inProgressRequest->onError;
     auto originalOnSuccess = _inProgressRequest->onSuccess;
 
-    _inProgressRequest->onError = [this, originalOnError](std::vector<Request::TransactionError> errors) {
-        if (originalOnError) originalOnError(errors);
-        this->recordTransactionError();
+    _inProgressRequest->onError = [this, originalOnError](Request::TransactionError error) {
+        if (originalOnError) originalOnError(error);
+        if (error >= 0xE0) {
+            this->recordTransmissionError();
+        } else {
+            this->resetTransmissionErrorCounters();
+        }
     };
 
     _inProgressRequest->onSuccess = [this, originalOnSuccess]() {
         if (originalOnSuccess) originalOnSuccess();
-        this->resetTransactionErrorCounters();
+        this->resetTransmissionErrorCounters();
     };
 
     if (_inProgressRequest->onBegin) _inProgressRequest->onBegin();
@@ -310,25 +314,25 @@ void Modbus::notifyError(SystemError error) {
 }
 
 // トランザクションエラー記録(トランザクションエラー発生時)
-void Modbus::recordTransactionError() {
-    _consecutiveTransactionErrorCount++;
+void Modbus::recordTransmissionError() {
+    _consecutiveTransmissionErrorCount++;
 
     // 連続エラー閾値チェック
-    if (_consecutiveTransactionErrorCount >= 3) {
-        notifyError(Modbus::SystemError::TOO_MANY_TRANSACTION_ERROR);
+    if (_consecutiveTransmissionErrorCount >= 3) {
+        notifyError(Modbus::SystemError::TOO_MANY_TRANSMISSION_ERROR);
     }
 
-    // 10秒以内に2回目のエラー発生は許容しない
-    else if (_elapsedLastTransactionErrorTime < 10000) {
-        notifyError(Modbus::SystemError::TOO_MANY_TRANSACTION_ERROR);
+    // 1秒以内に2回目のエラー発生は許容しない
+    else if (_elapsedLastTransmissionErrorTime < 1000) {
+        notifyError(Modbus::SystemError::TOO_MANY_TRANSMISSION_ERROR);
     }
 
-    _elapsedLastTransactionErrorTime = 0;
+    _elapsedLastTransmissionErrorTime = 0;
 }
 
 // トランザクションエラーカウンタリセット(成功時)
-void Modbus::resetTransactionErrorCounters() {
-    _consecutiveTransactionErrorCount = 0;
+void Modbus::resetTransmissionErrorCounters() {
+    _consecutiveTransmissionErrorCount = 0;
 }
 
 
@@ -526,111 +530,109 @@ size_t Modbus::ReadWriteMultipleRegisterRequest::getExpectedResponseLength() con
 }
 
 // inspectResponse
-std::vector<Modbus::Request::TransactionError> Modbus::Request::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors;
-    // 独自実装エラー: 0xE1 直前のリクエストと違うslaveIdからのレスポンス
-    if (slaveId != responseBuffer[0]) errors.push_back(TransactionError::INVALID_SLAVE_ID);
-    // 独自実装エラー: 0xE2 直前のリクエストと違うファンクションコードでのレスポンス
-    if (_functionCode != (responseBuffer[1] & 0x7F)) errors.push_back(TransactionError::INVALID_FUNCTION);
+Modbus::Request::TransactionError Modbus::Request::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
+    // 直前のリクエストと違うslaveIdからのレスポンス
+    if (slaveId != responseBuffer[0]) return TransactionError::RESPONSE_PARSE_ERROR;
+    // 直前のリクエストと違うファンクションコードでのレスポンス
+    if (_functionCode != (responseBuffer[1] & 0x7F)) return TransactionError::RESPONSE_PARSE_ERROR;
 
-    if (bitRead(responseBuffer[1], 7)) {
-        // Modbus標準エラー発生時
-        errors.push_back(static_cast<TransactionError>(responseBuffer[2]));
-        // 独自実装エラー: 0xE5 データ不整合
-        if (responseBuffer.size() != 5) {
-            // エラーレスポンスなのにデータ長が5byteではない
-            errors.push_back(TransactionError::INVALID_DATA);
-        } else if (responseBuffer[2] < 0x01 || responseBuffer[2] > 0x08) {
-            // エラーサブコードが0x01-0x08の範囲外
-            errors.push_back(TransactionError::INVALID_DATA);
-        }
-    } else if (getExpectedResponseLength() != responseBuffer.size()) {
-        // 独自実装エラー: 0xE5 データ不整合 正常レスポンスだがレスポンス長が期待する長さと違う
-        errors.push_back(TransactionError::INVALID_DATA);
-    }
-
-    // 独自実装エラー: 0xE4 CRC演算結果不整合
+    // CRC演算結果不整合
     uint16_t crc = 0xFFFF;
     for (size_t i = 0; i < (responseBuffer.size() - 2); i++) {
         crc = calculateModbusCRC16(crc, responseBuffer[i]);
     }
     if (lowWord(crc) != responseBuffer[responseBuffer.size() - 2]
         || highWord(crc) != responseBuffer[responseBuffer.size() - 1]) {
-        errors.push_back(TransactionError::INVALID_CRC);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     }
 
-    return errors;
+    if (bitRead(responseBuffer[1], 7)) {
+        if (responseBuffer.size() != 5) {
+            // エラーレスポンスなのにデータ長が5byteではない
+            return TransactionError::RESPONSE_PARSE_ERROR;
+        } else if (responseBuffer[2] < 0x01 || responseBuffer[2] > 0x08) {
+            // エラーコードが0x01-0x08の範囲外
+            return TransactionError::RESPONSE_PARSE_ERROR;
+        }
+        // Modbus標準エラー発生時
+        return static_cast<TransactionError>(responseBuffer[2]);
+    } else if (getExpectedResponseLength() != responseBuffer.size()) {
+        // 正常レスポンスだがレスポンス長が期待する長さと違う
+        return TransactionError::RESPONSE_PARSE_ERROR;
+    }
+
+    return TransactionError::NONE;
 }
 
-std::vector<Modbus::Request::TransactionError> Modbus::ReadRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors = Request::inspectResponse(responseBuffer);
-    if (!errors.empty()) return errors;
+Modbus::Request::TransactionError Modbus::ReadRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
+    TransactionError error = Request::inspectResponse(responseBuffer);
+    if (error != TransactionError::NONE) return error;
 
     // データバイト数と受信データ数が合わない
     // responseBuffer[2]がデータバイト数。responseBuffer[2]までのヘッダ + データ + CRC(2byte)
     if (responseBuffer.size() != (3 + static_cast<size_t>(responseBuffer[2]) + 2)) {
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     } else if (responseBuffer[2] < 1 || responseBuffer[2] > 250) {
         // レジスタ数が1-250の範囲外。250バイト(=125レジスタ)以上のreadレスポンスは帰ってこない
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     }
 
-    return errors;
+    return TransactionError::NONE;
 }
 
-std::vector<Modbus::Request::TransactionError> Modbus::WriteRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors = Request::inspectResponse(responseBuffer);
-    if (!errors.empty()) return errors;
+Modbus::Request::TransactionError Modbus::WriteRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
+    TransactionError error = Request::inspectResponse(responseBuffer);
+    if (error != TransactionError::NONE) return error;
 
     if (word(responseBuffer[2], responseBuffer[3]) != writeAddress
         || word(responseBuffer[4], responseBuffer[5]) != writeValue) {
         // 独自実装エラー: 0xE5 データ不整合 データはオウム返しのはず。
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     }
 
-    return errors;
+    return TransactionError::NONE;
 }
 
-std::vector<Modbus::Request::TransactionError> Modbus::DiagnosticRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors = Request::inspectResponse(responseBuffer);
-    if (!errors.empty()) return errors;
+Modbus::Request::TransactionError Modbus::DiagnosticRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
+    TransactionError error = Request::inspectResponse(responseBuffer);
+    if (error != TransactionError::NONE) return error;
 
     if (word(responseBuffer[2], responseBuffer[3]) != subCode
         || word(responseBuffer[4], responseBuffer[5]) != data) {
         // 独自実装エラー: 0xE5 データ不整合 データはオウム返しのはず。
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     }
 
-    return errors;
+    return TransactionError::NONE;
 }
 
-std::vector<Modbus::Request::TransactionError> Modbus::WriteMultipleRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors = Request::inspectResponse(responseBuffer);
-    if (!errors.empty()) return errors;
+Modbus::Request::TransactionError Modbus::WriteMultipleRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
+    TransactionError error = Request::inspectResponse(responseBuffer);
+    if (error != TransactionError::NONE) return error;
 
     if (word(responseBuffer[2], responseBuffer[3]) != writeAddress
         || word(responseBuffer[4], responseBuffer[5]) != static_cast<uint16_t>(writeBuffer.size())) {
         // 独自実装エラー: 0xE5 データ不整合
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     }
 
-    return errors;
+    return TransactionError::NONE;
 }
 
-std::vector<Modbus::Request::TransactionError> Modbus::ReadWriteMultipleRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors = Request::inspectResponse(responseBuffer);
-    if (!errors.empty()) return errors;
+Modbus::Request::TransactionError Modbus::ReadWriteMultipleRegisterRequest::inspectResponse(const std::vector<uint8_t>& responseBuffer) const {
+    TransactionError error = Request::inspectResponse(responseBuffer);
+    if (error != TransactionError::NONE) return error;
 
     // データバイト数と受信データ数が合わない
     // responseBuffer[2]がデータバイト数。responseBuffer[2]までのヘッダ + データ + CRC(2byte)
     if (responseBuffer.size() != (3 + static_cast<size_t>(responseBuffer[2]) + 2)) {
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     } else if (responseBuffer[2] < 1 || responseBuffer[2] > 250) {
         // レジスタ数が1-250の範囲外。250バイト(=125レジスタ)以上のreadレスポンスは帰ってこない
-        errors.push_back(TransactionError::INVALID_DATA);
+        return TransactionError::RESPONSE_PARSE_ERROR;
     }
 
-    return errors;
+    return TransactionError::NONE;
 }
 
 // storeReadValues
@@ -668,19 +670,19 @@ void Modbus::ReadWriteMultipleRegisterRequest::storeReadValues(const std::vector
 
 // processResponse
 void Modbus::Request::processResponse(const std::vector<uint8_t>& responseBuffer) const {
-    std::vector<TransactionError> errors = inspectResponse(responseBuffer);
-    if (errors.empty()) {
+    TransactionError error = inspectResponse(responseBuffer);
+    if (error == TransactionError::NONE) {
         storeReadValues(responseBuffer);
         if (onSuccess) onSuccess();
     } else {
-        if (onError) onError(errors);
+        if (onError) onError(error);
     }
     if (onComplete) onComplete();
 }
 
 // processTimeout
 void Modbus::Request::processTimeout() const {
-    if (onError) onError({ TransactionError::RESPONSE_TIMEOUT });
+    if (onError) onError(TransactionError::RESPONSE_TIMEOUT);
     if (onComplete) onComplete();
 }
 

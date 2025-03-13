@@ -1,7 +1,7 @@
 #include "Modbus.h"
 
 IntervalTimer processModbus;
-Modbus        modbus(Serial6, 26);
+Modbus        modbus(Serial3, 26);
 uint16_t      readValue = 0;
 
 void setup() {
@@ -41,13 +41,12 @@ void sendWriteRequest(uint16_t address, uint16_t params) {
         Serial.print("[WRITE SUCCESS] ");
         Serial.println(address, HEX);
     };
-    request.onError = [address](std::vector<Modbus::Request::TransactionError> errors) {
+    request.onError = [address](Modbus::Request::TransactionError error) {
         Serial.print("[WRITE ERROR] ");
-        Serial.println(address, HEX);
-        for (auto err : errors) {
-            Serial.print("  Error code: 0x");
-            Serial.println(err, HEX);
-        }
+        Serial.print("Address: 0x");
+        Serial.print(address, HEX);
+        Serial.print(", Error code: 0x");
+        Serial.println(error, HEX);
     };
 
     modbus.enqueueRequest(request);
