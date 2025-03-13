@@ -145,13 +145,13 @@ void sendReadWriteRequest() {
 
 各リクエストには、通信の各段階で自動的に呼び出されるコールバック関数を設定できます。これにより、非同期通信の各ステージで適切な処理を実行することができます。
 
-| コールバック | 呼び出しタイミング                                                | パラメータ                                               |
-| ------------ | ----------------------------------------------------------------- | -------------------------------------------------------- |
-| `onBegin`    | リクエスト送信開始時                                              | なし                                                     |
-| `onSuccess`  | 正常なレスポンスが帰ってきたとき                                  | なし                                                     |
-| `onError`    | エラー発生時                                                      | `std::vector<TransactionError>` - 発生したエラーのリスト |
-| `onComplete` | 送信したリクエストに関する全ての処理が完了した時（成否問わず）    | なし                                                     |
-| `onCanceled` | リクエストがキャンセルされた場合 (上書き or バッファ上限オーバ等) | なし                                                     |
+| コールバック | 呼び出しタイミング                                                | パラメータ                              |
+| ------------ | ----------------------------------------------------------------- | --------------------------------------- |
+| `onBegin`    | リクエスト送信開始時                                              | なし                                    |
+| `onSuccess`  | 正常なレスポンスが帰ってきたとき                                  | なし                                    |
+| `onError`    | エラー発生時                                                      | `TransactionError` - 発生したエラー内容 |
+| `onComplete` | 送信したリクエストに関する全ての処理が完了した時（成否問わず）    | なし                                    |
+| `onCanceled` | リクエストがキャンセルされた場合 (上書き or バッファ上限オーバ等) | なし                                    |
 
 ```cpp
 // コールバック関数の使用例
@@ -172,14 +172,12 @@ request.onSuccess = []() {
 };
 
 // エラー発生時のコールバック
-request.onError = [](std::vector<Modbus::Request::TransactionError> errors) {
-    Serial.print("エラー発生: ");
-    for (auto error : errors) {
-        Serial.print("0x");
-        Serial.print(error, HEX);
-        Serial.print(" ");
-    }
-    Serial.println();
+request.onError = [address](Modbus::Request::TransactionError error) {
+    Serial.print("[READ ERROR] ");
+    Serial.print("Address: 0x");
+    Serial.print(address, HEX);
+    Serial.print(", Error code: 0x");
+    Serial.println(error, HEX);
 };
 
 // 送信したリクエストに関する全ての処理が完了した時（成否問わず）のコールバック
@@ -282,11 +280,11 @@ modbus.enqueueRequest(diagRequest);
 このコールバックは短期間に大量に呼び出される場合もあることに注意してください。
 また、ブロッキングな実装やコールバック内でのインスタンス状態を変更する実装(e.g. modbus.end()とか)は避けてください。
 
-| エラーコード | 説明                                                          |
-| ------------ | ------------------------------------------------------------- |
-| 0x01         | TOO_MANY_TRANSACTION_ERROR - トランザクションエラーが多すぎる |
-| 0x02         | TOO_LONG_YIELD_INTERVAL - yield() 呼び出し周期が 10ms 以上    |
-| 0x03         | REQUEST_QUEUE_OVERFLOW - リクエストキューがオーバーフロー     |
+| エラーコード | 説明                                                       |
+| ------------ | ---------------------------------------------------------- |
+| 0x01         | TOO_MANY_TRANSMISSION_ERROR - 伝送エラーが多すぎる         |
+| 0x02         | TOO_LONG_YIELD_INTERVAL - yield() 呼び出し周期が 10ms 以上 |
+| 0x03         | REQUEST_QUEUE_OVERFLOW - リクエストキューがオーバーフロー  |
 
 それぞれ発生条件と主な原因は以下です
 
@@ -294,14 +292,14 @@ modbus.enqueueRequest(diagRequest);
 
 ##### 発生条件
 
-- 連続 3 回以上のトランザクションエラー発生
-- 10 秒以内に 2 回目のトランザクションエラー発生
+- 連続 3 回以上の伝送エラー発生
+- 1 秒以内に 2 回目の伝送エラー発生
 
 ##### 主な原因
 
 - 通信ラインの断線
 - バス上に存在しない slaveId へのリクエスト
-- 無効な address 領域や無効なデータ値の r/w
+- 伝送路のノイズ
 
 #### 0x02: TOO_LONG_YIELD_INTERVAL
 
@@ -338,57 +336,34 @@ modbus.setErrorCallback([](Modbus::SystemError error) {
 
 ### トランザクションエラー
 
-`Modbus::Request::TransactionError`が発生した場合、`request.onError = [](std::vector<Modbus::Request::TransactionError> errors){}`に設定したコールバック関数が実行されます。
+`Modbus::Request::TransactionError`が発生した場合、`request.onError = [](Modbus::Request::TransactionError error){}`に設定したコールバック関数が実行されます。
 このコールバック内でのブロッキングな実装やコールバック内でのインスタンス状態を変更する実装(e.g. modbus.end()とか)は避けてください。
-`Modbus::Request::TransactionError`には Modbus 標準レスポンスエラーコードに加え、独自エラーコードも追加しています。
-独自エラーコードはパースできないレスポンス(CRC 不一致)やレスポンスが帰ってこない(タイムアウト)等のエラー検知のために追加しています。
+`Modbus::Request::TransactionError`には Modbus 標準エラーに加え、独自に伝送エラーも追加しています。
+伝送エラーはパースできないレスポンス(e.g. CRC 不一致)やレスポンスが帰ってこない(タイムアウト)等のエラー検知のために追加しています。
 
-#### Modbus 標準レスポンスエラーコード
+#### Modbus::Request::TransactionError
 
-| エラーコード | 説明                                                  |
-| ------------ | ----------------------------------------------------- |
-| 0x01         | ILLEGAL_FUNCTION - 対応していないファンクションコード |
-| 0x02         | ILLEGAL_DATA_ADDRESS - 無効なレジスタアドレス         |
-| 0x03         | ILLEGAL_DATA_VALUE - 無効なデータ値                   |
-| 0x04         | SLAVE_DEVICE_FAILURE - デバイス内部エラー             |
-| 0x05         | ACKNOWLEDGE - 処理中（長時間操作）                    |
-| 0x06         | SLAVE_DEVICE_BUSY - デバイスビジー                    |
-| 0x07         | NEGATIVE_ACKNOWLEDGE - 要求操作不可                   |
-| 0x08         | MEMORY_PARITY_ERROR - メモリパリティエラー            |
-
-#### 独自エラーコード
-
-| エラーコード | 説明                                                  |
-| ------------ | ----------------------------------------------------- |
-| 0xE1         | INVALID_SLAVE_ID - 想定外のスレーブ ID からの応答     |
-| 0xE2         | INVALID_FUNCTION - 想定外のファンクションコードの応答 |
-| 0xE3         | RESPONSE_TIMEOUT - 応答タイムアウト                   |
-| 0xE4         | INVALID_CRC - CRC 不整合                              |
-| 0xE5         | INVALID_DATA - データ不整合                           |
+| エラーコード | エラー種別 | 説明                                                  |
+| ------------ | ---------- | ----------------------------------------------------- |
+| 0x01         | 標準エラー | ILLEGAL_FUNCTION - 対応していないファンクションコード |
+| 0x02         | 標準エラー | ILLEGAL_DATA_ADDRESS - 無効なレジスタアドレス         |
+| 0x03         | 標準エラー | ILLEGAL_DATA_VALUE - 無効なデータ値                   |
+| 0x04         | 標準エラー | SLAVE_DEVICE_FAILURE - デバイス内部エラー             |
+| 0x05         | 標準エラー | ACKNOWLEDGE - 処理中（長時間操作）                    |
+| 0x06         | 標準エラー | SLAVE_DEVICE_BUSY - デバイスビジー                    |
+| 0x07         | 標準エラー | NEGATIVE_ACKNOWLEDGE - 要求操作不可                   |
+| 0x08         | 標準エラー | MEMORY_PARITY_ERROR - メモリパリティエラー            |
+| 0xE1         | 伝送エラー | RESPONSE_PARSE_ERROR - パースできないレスポンス       |
+| 0xE2         | 伝送エラー | RESPONSE_TIMEOUT - 応答タイムアウト                   |
 
 ```cpp
 // エラーハンドリングの例
-request.onError = [](std::vector<Modbus::Request::TransactionError> errors) {
-    for (auto error : errors) {
-        switch (error) {
-            case Modbus::Request::TransactionError::RESPONSE_TIMEOUT:
-                Serial.println("タイムアウトエラー - デバイスが応答しません");
-                // 再試行ロジックなど
-                break;
-            case Modbus::Request::TransactionError::ILLEGAL_DATA_ADDRESS:
-                Serial.println("無効なレジスタアドレスにアクセスしました");
-                // アドレス補正ロジックなど
-                break;
-            case Modbus::Request::TransactionError::INVALID_CRC:
-                Serial.println("CRC不整合 - 通信ノイズの可能性があります");
-                // 通信速度低下や再試行ロジックなど
-                break;
-            default:
-                Serial.print("その他のエラー: 0x");
-                Serial.println(error, HEX);
-                break;
-        }
-    }
+request.onError = [address](Modbus::Request::TransactionError error) {
+    Serial.print("[READ ERROR] ");
+    Serial.print("Address: 0x");
+    Serial.print(address, HEX);
+    Serial.print(", Error code: 0x");
+    Serial.println(error, HEX);
 };
 ```
 
