@@ -507,24 +507,19 @@ modbus.printStatus();
 
 ### 新しいバージョンのリリース方法
 
-1. 新しいタグを作成します：
+1. GitHub Actions の画面に行き、Create Release をクリックします：
 
-   ```bash
-   git tag -a v1.0.1 -m "Release version 1.0.1"
-   ```
+![](img/create-release-1.png)
 
-2. タグを GitHub にプッシュします：
+2. 右側の Run workflow からバージョン番号を指定して、Run workflow を実行してください：
 
-   ```bash
-   git push origin v1.0.1
-   ```
+![](img/create-release-2.png)
 
-3. GitHub Actions が自動的に`library.properties`ファイルのバージョン番号を更新します。
+3. GitHub Action により action-user が library.properties ファイルを更新し、自動的にタグを作成します。
 
-### 注意事項
+![](img/create-release-3.png)
 
-- バージョン更新の後、GitHub Actions が`library.properties`ファイルを更新し、自動的にコミットを作成します。
-- この変更を取得するには、リポジトリをプルする必要があります：`git pull origin main`
+4. 差分をプルしてください。
 
 ## 既知の問題点
 
